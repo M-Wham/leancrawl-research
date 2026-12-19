@@ -1,110 +1,90 @@
-<a href="https://demo-nextjs-with-supabase.vercel.app/">
-  <img alt="Next.js and Supabase Starter Kit - the fastest way to build apps with Next.js and Supabase" src="https://demo-nextjs-with-supabase.vercel.app/opengraph-image.png">
-  <h1 align="center">Next.js and Supabase Starter Kit</h1>
-</a>
+# leancrawl research
 
-<p align="center">
- The fastest way to build apps with Next.js and Supabase
-</p>
+A research assistant: ask a question, and an LLM agent searches the web, reads pages
+with [leancrawl](https://github.com/M-Wham/leancrawl)'s MCP tools and writes a sourced
+summary. Results are saved per user, and questions can re-run on a schedule.
 
-<p align="center">
-  <a href="#features"><strong>Features</strong></a> ·
-  <a href="#demo"><strong>Demo</strong></a> ·
-  <a href="#deploy-to-vercel"><strong>Deploy to Vercel</strong></a> ·
-  <a href="#clone-and-run-locally"><strong>Clone and run locally</strong></a> ·
-  <a href="#feedback-and-issues"><strong>Feedback and issues</strong></a>
-  <a href="#more-supabase-examples"><strong>More Examples</strong></a>
-</p>
-<br/>
+## Architecture
 
-## Features
+```mermaid
+flowchart LR
+  user([User]) --> web["Next.js app<br/>(Vercel)"]
+  web -- "insert pending run" --> db[("Supabase<br/>Postgres + RLS + Realtime")]
+  db -- "Realtime status" --> web
+  n8n["n8n<br/>(hourly)"] -- "queue_due_saved_queries()" --> db
 
-- Works across the entire [Next.js](https://nextjs.org) stack
-  - App Router
-  - Pages Router
-  - Proxy
-  - Client
-  - Server
-  - It just works!
-- supabase-ssr. A package to configure Supabase Auth to use cookies
-- Password-based authentication block installed via the [Supabase UI Library](https://supabase.com/ui/docs/nextjs/password-based-auth)
-- Styling with [Tailwind CSS](https://tailwindcss.com)
-- Components with [shadcn/ui](https://ui.shadcn.com/)
-- Optional deployment with [Supabase Vercel Integration and Vercel deploy](#deploy-your-own)
-  - Environment variables automatically assigned to Vercel project
+  subgraph homelab [Homelab]
+    worker["Worker<br/>AI SDK agent"] -- "MCP over HTTP" --> mcp["leancrawl MCP"]
+    subgraph sandbox ["sandbox network (no route out)"]
+      leancrawl["leancrawl API"]
+    end
+    mcp --> leancrawl
+    leancrawl --> squid["Squid egress proxy<br/>denies private IPs"]
+  end
 
-## Demo
-
-You can view a fully working demo at [demo-nextjs-with-supabase.vercel.app](https://demo-nextjs-with-supabase.vercel.app/).
-
-## Deploy to Vercel
-
-Vercel deployment will guide you through creating a Supabase account and project.
-
-After installation of the Supabase integration, all relevant environment variables will be assigned to the project so the deployment is fully functioning.
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fnext.js%2Ftree%2Fcanary%2Fexamples%2Fwith-supabase&project-name=nextjs-with-supabase&repository-name=nextjs-with-supabase&demo-title=nextjs-with-supabase&demo-description=This+starter+configures+Supabase+Auth+to+use+cookies%2C+making+the+user%27s+session+available+throughout+the+entire+Next.js+app+-+Client+Components%2C+Server+Components%2C+Route+Handlers%2C+Server+Actions+and+Middleware.&demo-url=https%3A%2F%2Fdemo-nextjs-with-supabase.vercel.app%2F&external-id=https%3A%2F%2Fgithub.com%2Fvercel%2Fnext.js%2Ftree%2Fcanary%2Fexamples%2Fwith-supabase&demo-image=https%3A%2F%2Fdemo-nextjs-with-supabase.vercel.app%2Fopengraph-image.png)
-
-The above will also clone the Starter kit to your GitHub, you can clone that locally and develop locally.
-
-If you wish to just develop locally and not deploy to Vercel, [follow the steps below](#clone-and-run-locally).
-
-## Clone and run locally
-
-1. You'll first need a Supabase project which can be made [via the Supabase dashboard](https://database.new)
-
-2. Create a Next.js app using the Supabase Starter template npx command
-
-   ```bash
-   npx create-next-app --example with-supabase with-supabase-app
-   ```
-
-   ```bash
-   yarn create next-app --example with-supabase with-supabase-app
-   ```
-
-   ```bash
-   pnpm create next-app --example with-supabase with-supabase-app
-   ```
-
-3. Use `cd` to change into the app's directory
-
-   ```bash
-   cd with-supabase-app
-   ```
-
-4. Rename `.env.example` to `.env.local` and update the following:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=[INSERT SUPABASE PROJECT URL]
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=[INSERT SUPABASE PROJECT API PUBLISHABLE OR ANON KEY]
+  worker -- "claim / write results" --> db
+  worker --> anthropic["Anthropic API"]
+  squid --> web2(["Public web"])
 ```
 
-> [!NOTE]
-> This example uses `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, which refers to Supabase's new **publishable** key format.
-> Both legacy **anon** keys and new **publishable** keys can be used with this variable name during the transition period. Supabase's dashboard may show `NEXT_PUBLIC_SUPABASE_ANON_KEY`; its value can be used in this example.
-> See the [full announcement](https://github.com/orgs/supabase/discussions/29260) for more information.
+- **The web app never talks to leancrawl.** It inserts a `pending` row in `research_runs`
+  and follows it over Supabase Realtime.
+- **The homelab worker** claims runs (`claim_research_run()`, `FOR UPDATE SKIP LOCKED`),
+  runs the agent and writes the summary, sources, tool-call count, token usage and status.
+  Every connection it makes is outbound, so nothing on the homelab is exposed.
+- **leancrawl is sandboxed.** It sits on an internal Docker network with no route out.
+  Its only exit is a Squid proxy that refuses private and reserved addresses on every
+  request and redirect, so a page cannot trick the agent into reading the LAN (SSRF).
+- **Limits** are enforced in Postgres: one active run per user, a daily quota per user,
+  a global daily cap, and at most 3 scheduled queries per user (`app_limits` table).
+- **The agent** (`lib/agent.ts`) caps tool calls (8 by default), times out after 8 minutes,
+  and returns structured output validated with zod.
 
-Both `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` can be found in [your Supabase project's API settings](https://supabase.com/dashboard/project/_?showConnect=true)
+## Repository
 
-5. You can now run the Next.js local development server:
+| Path | What |
+|---|---|
+| `app/`, `components/` | Next.js App Router UI: query form, history, run page, GitHub login |
+| `lib/agent.ts` | The research agent (Vercel AI SDK, Claude, tool budget) |
+| `lib/leancrawl.ts` | MCP client for leancrawl's tools |
+| `worker/` | Homelab worker: queue loop, Supabase store, Dockerfile |
+| `supabase/migrations/` | Schema, RLS, queue and limit functions, saved queries |
+| `leancrawl/` | Homelab compose stack: leancrawl, MCP, Squid, worker |
+| `n8n/` | Scheduled re-runs workflow |
 
-   ```bash
-   npm run dev
-   ```
+## Setup
 
-   The starter kit should now be running on [localhost:3000](http://localhost:3000/).
+### 1. Supabase
+1. Create a project and apply the migrations in `supabase/migrations/` in order
+   (`supabase db push`, or paste them into the SQL editor).
+2. Authentication > Providers: enable **GitHub** with an OAuth app whose callback is
+   `https://<project-ref>.supabase.co/auth/v1/callback`.
+3. Authentication > URL configuration: add `https://<your-app>/auth/callback` (and
+   `http://localhost:3000/auth/callback` for development) to the redirect URLs.
 
-6. This template comes with the default shadcn/ui style initialized. If you instead want other ui.shadcn styles, delete `components.json` and [re-install shadcn/ui](https://ui.shadcn.com/docs/installation/next)
+### 2. Homelab
+```bash
+cd leancrawl
+cp .env.example .env               # API_KEY, MCP_AUTH_TOKEN, search backend
+cp worker.env.example worker.env   # Supabase service-role key, Anthropic key, MCP token
+docker compose up -d --build
+```
+It builds leancrawl from `../../leancrawl-public-prep`; set `LEANCRAWL_SRC` if it lives
+elsewhere. Then set up the schedule in n8n: see `n8n/README.md`.
 
-> Check out [the docs for Local Development](https://supabase.com/docs/guides/getting-started/local-development) to also run Supabase locally.
+### 3. Web app
+```bash
+cp .env.example .env.local   # Supabase URL and publishable key
+npm install
+npm run dev
+```
+Deploy to Vercel with the same two variables. No other secrets go to Vercel.
 
-## Feedback and issues
+## Development
 
-Please file feedback and issues over on the [Supabase GitHub org](https://github.com/supabase/supabase/issues/new/choose).
-
-## More Supabase examples
-
-- [Next.js Subscription Payments Starter](https://github.com/vercel/nextjs-subscription-payments)
-- [Cookie-based Auth and the Next.js 13 App Router (free course)](https://youtube.com/playlist?list=PL5S4mPUpp4OtMhpnp93EFSo42iQ40XjbF)
-- [Supabase Auth and the Next.js App Router](https://github.com/supabase/supabase/tree/master/examples/auth/nextjs)
+```bash
+npm test            # vitest: agent, worker, helpers
+npm run lint
+npm run build
+npm run worker      # build and run the worker locally (.env.worker.local)
+```

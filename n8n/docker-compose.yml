@@ -1,0 +1,15 @@
+# Self-hosted n8n for the webhook trigger and scheduled re-runs.
+# Run on the homelab: docker compose up -d, then open http://<host>:5678
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - GENERIC_TIMEZONE=Europe/London
+      - N8N_SECURE_COOKIE=false # LAN only; set true behind HTTPS
+    volumes:
+      - n8n_data:/home/node/.n8n
+volumes:
+  n8n_data:
