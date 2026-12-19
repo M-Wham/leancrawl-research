@@ -69,7 +69,7 @@ cp .env.example .env               # API_KEY, MCP_AUTH_TOKEN, search backend
 cp worker.env.example worker.env   # Supabase service-role key, Anthropic key, MCP token
 docker compose up -d --build
 ```
-It builds leancrawl from `../../leancrawl-public-prep`; set `LEANCRAWL_SRC` if it lives
+It builds leancrawl from a clone of [leancrawl](https://github.com/M-Wham/leancrawl) at `../../leancrawl`; set `LEANCRAWL_SRC` if it lives
 elsewhere. Then set up the schedule in n8n: see `n8n/README.md`.
 
 ### 3. Web app

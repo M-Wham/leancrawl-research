@@ -11,7 +11,7 @@ to fetch and summarise web pages, saving results per user.
 - vitest for tests; deploy on Vercel
 
 ## leancrawl
-Source lives in `~/Projects/leancrawl-public-prep` (`npm run mcp` starts the MCP server).
+Source lives in `~/Projects/leancrawl` (public repo M-Wham/leancrawl) (`npm run mcp` starts the MCP server).
 Use its MCP tools through the AI SDK MCP client, never by copying its code here.
 
 ## Conventions

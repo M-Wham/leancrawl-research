@@ -16,7 +16,7 @@ name: leancrawl
 
 services:
   leancrawl:
-    build: ${LEANCRAWL_SRC:-../../leancrawl-public-prep}
+    build: ${LEANCRAWL_SRC:-../../leancrawl}
     image: leancrawl:local
     restart: unless-stopped
     env_file: .env
