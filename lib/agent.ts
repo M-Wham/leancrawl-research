@@ -6,6 +6,7 @@ import {
   type ToolSet,
 } from "ai";
 import { z } from "zod";
+import { isHttpUrl } from "./runs";
 
 export const DEFAULT_MAX_TOOL_CALLS = 8;
 /** Whole run, kept under the worker's 10-minute stale-run sweep. */
@@ -37,7 +38,9 @@ export type ResearchResult =
     }
   | {
       status: "failed";
+      /** Internal detail for logs. Never shown to users as is. */
       error: string;
+      timedOut: boolean;
       toolCalls: number;
       inputTokens: number;
       outputTokens: number;
@@ -111,7 +114,12 @@ export async function runResearch(opts: {
     });
     return {
       status: "done",
-      output: result.output,
+      // Sources become links in the UI: drop anything that is not http(s),
+      // e.g. a javascript: URL planted by a page the agent read.
+      output: {
+        ...result.output,
+        sources: result.output.sources.filter((s) => isHttpUrl(s.url)),
+      },
       toolCalls: budget.used(),
       inputTokens,
       outputTokens,
@@ -120,9 +128,19 @@ export async function runResearch(opts: {
     return {
       status: "failed",
       error: err instanceof Error ? err.message : String(err),
+      timedOut: isTimeout(err),
       toolCalls: budget.used(),
       inputTokens,
       outputTokens,
     };
   }
+}
+
+export function isTimeout(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.name === "TimeoutError" ||
+    err.name === "AbortError" ||
+    /time[d ]?out/i.test(err.message)
+  );
 }

@@ -31,9 +31,36 @@ export function isActive(status: RunStatus): boolean {
   return status === "pending" || status === "running";
 }
 
-/** Only same-site paths, so a crafted `next` cannot redirect off the site. */
+const PROBE_ORIGIN = "http://same-site.invalid";
+
+/**
+ * Only same-site paths, so a crafted `next` cannot redirect off the site.
+ * Parsed the way a browser would: URL parsing strips tabs and newlines and
+ * treats backslashes as slashes, so `/\t/evil.example` becomes `//evil.example`.
+ */
 export function safeNextPath(next: string | null, fallback = "/protected"): string {
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")
-    ? next
-    : fallback;
+  if (!next || !next.startsWith("/")) return fallback;
+  // Control characters and backslashes have no place in our paths.
+  if (/[\u0000-\u001f\u007f\\]/.test(next)) return fallback;
+  try {
+    const url = new URL(next, PROBE_ORIGIN);
+    if (url.origin !== PROBE_ORIGIN) return fallback;
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return fallback;
+  }
 }
+
+/** True for absolute http(s) URLs. Anything else (javascript:, data:, …) must not become a link. */
+export function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Shown to users when a run fails. Details stay in the worker's logs. */
+export const RUN_FAILED_MESSAGE = "The research run failed. Please try again later.";
+export const RUN_TIMEOUT_MESSAGE = "The research took too long and was stopped. Try a narrower question.";

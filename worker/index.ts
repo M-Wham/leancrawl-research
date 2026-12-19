@@ -72,8 +72,8 @@ async function main() {
   while (!stopping) {
     try {
       if (Date.now() - lastSweep > SWEEP_MS) {
-        const failed = await store.failStale(STALE_MINUTES);
-        if (failed) console.warn(`marked ${failed} stale run(s) as failed`);
+        const failed = await store.expireStale(STALE_MINUTES);
+        if (failed) console.warn(`expired ${failed} stuck run(s)`);
         lastSweep = Date.now();
       }
       await drain(store, research, () => stopping);

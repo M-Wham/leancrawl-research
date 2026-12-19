@@ -1,19 +1,31 @@
 import { describe, expect, it } from "vitest";
 import type { ResearchResult } from "../lib/agent";
+import { RUN_FAILED_MESSAGE, RUN_TIMEOUT_MESSAGE } from "../lib/runs";
 import { drain, processOne, toRunUpdate, type RunStore, type RunUpdate } from "./runner";
 
-function fakeStore(queries: string[]) {
+function fakeStore(queries: string[], opts: { finishFailures?: number; stillRunning?: boolean } = {}) {
   const pending = queries.map((query, i) => ({ id: `run-${i}`, query }));
   const finished = new Map<string, RunUpdate>();
+  let failuresLeft = opts.finishFailures ?? 0;
+  let finishCalls = 0;
   const store: RunStore = {
     claim: async () => pending.shift() ?? null,
     finish: async (id, update) => {
+      finishCalls++;
+      if (failuresLeft > 0) {
+        failuresLeft--;
+        throw new Error("503 from Supabase");
+      }
+      if (opts.stillRunning === false) return false;
       finished.set(id, update);
+      return true;
     },
-    failStale: async () => 0,
+    expireStale: async () => 0,
   };
-  return { store, finished };
+  return { store, finished, finishCalls: () => finishCalls };
 }
+
+const noSleep = async () => {};
 
 const done: ResearchResult = {
   status: "done",
@@ -41,10 +53,11 @@ describe("toRunUpdate", () => {
     });
   });
 
-  it("keeps usage and the error on failure", () => {
+  it("keeps usage on failure but shows users a generic message", () => {
     const update = toRunUpdate({
       status: "failed",
-      error: "boom",
+      error: "connect ECONNREFUSED http://mcp:3001/mcp",
+      timedOut: false,
       toolCalls: 2,
       inputTokens: 50,
       outputTokens: 0,
@@ -53,10 +66,23 @@ describe("toRunUpdate", () => {
       status: "failed",
       summary: null,
       sources: [],
-      error: "boom",
+      error: RUN_FAILED_MESSAGE,
       tool_calls: 2,
       input_tokens: 50,
     });
+    expect(update.error).not.toContain("mcp:3001");
+  });
+
+  it("says when a run timed out", () => {
+    const update = toRunUpdate({
+      status: "failed",
+      error: "x",
+      timedOut: true,
+      toolCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    });
+    expect(update.error).toBe(RUN_TIMEOUT_MESSAGE);
   });
 });
 
@@ -77,15 +103,38 @@ describe("processOne", () => {
     expect(finished.get("run-0")?.status).toBe("done");
   });
 
-  it("marks the run failed when the researcher throws", async () => {
+  it("marks the run failed, without internals, when the researcher throws", async () => {
     const { store, finished } = fakeStore(["q"]);
     await processOne(store, async () => {
       throw new Error("LEANCRAWL_MCP_URL is not set");
     });
-    expect(finished.get("run-0")).toMatchObject({
-      status: "failed",
-      error: "LEANCRAWL_MCP_URL is not set",
-    });
+    expect(finished.get("run-0")).toMatchObject({ status: "failed", error: RUN_FAILED_MESSAGE });
+  });
+
+  it("fails a run that hangs, so the queue keeps moving", async () => {
+    const { store, finished } = fakeStore(["hangs"]);
+    await processOne(store, () => new Promise<ResearchResult>(() => {}), { runTimeoutMs: 20 });
+    expect(finished.get("run-0")).toMatchObject({ status: "failed", error: RUN_TIMEOUT_MESSAGE });
+  });
+
+  it("retries saving the result after a transient error", async () => {
+    const { store, finished, finishCalls } = fakeStore(["q"], { finishFailures: 2 });
+    await processOne(store, async () => done, { sleep: noSleep });
+    expect(finishCalls()).toBe(3);
+    expect(finished.get("run-0")?.input_tokens).toBe(100);
+  });
+
+  it("gives up after the last retry", async () => {
+    const { store } = fakeStore(["q"], { finishFailures: 10 });
+    await expect(
+      processOne(store, async () => done, { sleep: noSleep, finishRetryDelaysMs: [0, 0] }),
+    ).rejects.toThrow("503");
+  });
+
+  it("does not fail when the run was already swept", async () => {
+    const { store, finished } = fakeStore(["q"], { stillRunning: false });
+    expect(await processOne(store, async () => done)).toBe(true);
+    expect(finished.size).toBe(0);
   });
 });
 

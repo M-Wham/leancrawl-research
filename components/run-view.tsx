@@ -4,9 +4,16 @@ import { useEffect, useState } from "react";
 import { RunStatusBadge } from "@/components/run-status-badge";
 import { ScheduleForm } from "@/components/schedule-form";
 import { createClient } from "@/lib/supabase/client";
-import { isActive, type ResearchRun } from "@/lib/runs";
+import { isActive, isHttpUrl, RUN_COLUMNS, type ResearchRun } from "@/lib/runs";
 
-/** Shows a run and, while it is queued or running, follows it over Realtime. */
+/** Backup for missed Realtime events (e.g. a websocket that drops). */
+const POLL_MS = 15_000;
+
+/**
+ * Shows a run and, while it is queued or running, follows it over Realtime.
+ * A change can land before the channel is subscribed, so the row is re-read
+ * once subscribed, and polled slowly as a backup while the run is active.
+ */
 export function RunView({ initial }: { initial: ResearchRun }) {
   const [run, setRun] = useState(initial);
   const active = isActive(run.status);
@@ -14,6 +21,17 @@ export function RunView({ initial }: { initial: ResearchRun }) {
   useEffect(() => {
     if (!active) return;
     const supabase = createClient();
+    let cancelled = false;
+    const refetch = async () => {
+      const { data } = await supabase
+        .from("research_runs")
+        .select(RUN_COLUMNS)
+        .eq("id", run.id)
+        .maybeSingle()
+        .overrideTypes<ResearchRun, { merge: false }>();
+      if (data && !cancelled) setRun(data);
+    };
+    const poll = setInterval(refetch, POLL_MS);
     const channel = supabase
       .channel(`run-${run.id}`)
       .on(
@@ -21,8 +39,12 @@ export function RunView({ initial }: { initial: ResearchRun }) {
         { event: "UPDATE", schema: "public", table: "research_runs", filter: `id=eq.${run.id}` },
         (payload) => setRun((prev) => ({ ...prev, ...(payload.new as Partial<ResearchRun>) })),
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") void refetch();
+      });
     return () => {
+      cancelled = true;
+      clearInterval(poll);
       void supabase.removeChannel(channel);
     };
   }, [active, run.id]);
@@ -61,9 +83,14 @@ export function RunView({ initial }: { initial: ResearchRun }) {
           <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
             {run.sources.map((s) => (
               <li key={s.url}>
-                <a href={s.url} target="_blank" rel="noreferrer nofollow" className="font-medium hover:underline">
-                  {s.title || s.url}
-                </a>
+                {/* Only http(s) becomes a link: never a javascript: or data: URL. */}
+                {isHttpUrl(s.url) ? (
+                  <a href={s.url} target="_blank" rel="noreferrer nofollow" className="font-medium hover:underline">
+                    {s.title || s.url}
+                  </a>
+                ) : (
+                  <span className="font-medium">{s.title || s.url}</span>
+                )}
                 <span className="text-muted-foreground"> — {s.note}</span>
               </li>
             ))}

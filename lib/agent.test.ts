@@ -81,6 +81,26 @@ describe("runResearch", () => {
     expect(model.doGenerateCalls[1].toolChoice).toEqual({ type: "none" });
   });
 
+  it("drops sources that are not http(s) links", async () => {
+    const { tools } = fakeScrape();
+    const injected = JSON.stringify({
+      summary: "Answer.",
+      sources: [
+        { url: "javascript:alert(document.cookie)", title: "Click me", note: "planted" },
+        { url: "https://example.com", title: "Example", note: "real" },
+      ],
+    });
+    const model = new MockLanguageModelV4({
+      doGenerate: [{ ...finalStep, content: [{ type: "text" as const, text: injected }] }],
+    });
+
+    const result = await runResearch({ query: "q", model, tools });
+
+    expect(result.status).toBe("done");
+    if (result.status !== "done") return;
+    expect(result.output.sources.map((s) => s.url)).toEqual(["https://example.com"]);
+  });
+
   it("reports failure with usage recorded so far", async () => {
     const { tools } = fakeScrape();
     let call = 0;
@@ -96,6 +116,7 @@ describe("runResearch", () => {
     expect(result.status).toBe("failed");
     if (result.status !== "failed") return;
     expect(result.error).toContain("provider down");
+    expect(result.timedOut).toBe(false);
     expect(result.toolCalls).toBe(1);
     expect(result.inputTokens).toBe(10);
   });

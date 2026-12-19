@@ -12,16 +12,23 @@ export class SupabaseRunStore implements RunStore {
     return row ? { id: row.id, query: row.query } : null;
   }
 
-  async finish(id: string, update: RunUpdate): Promise<void> {
-    const { error } = await this.db.from("research_runs").update(update).eq("id", id);
+  async finish(id: string, update: RunUpdate): Promise<boolean> {
+    // Only a run that is still `running`: never overwrite a run a sweep already failed.
+    const { data, error } = await this.db
+      .from("research_runs")
+      .update(update)
+      .eq("id", id)
+      .eq("status", "running")
+      .select("id");
     if (error) throw new Error(`finish run ${id}: ${error.message}`);
+    return (data?.length ?? 0) > 0;
   }
 
-  async failStale(maxAgeMinutes: number): Promise<number> {
-    const { data, error } = await this.db.rpc("fail_stale_research_runs", {
-      max_age: `${maxAgeMinutes} minutes`,
+  async expireStale(runningMinutes: number): Promise<number> {
+    const { data, error } = await this.db.rpc("expire_stale_runs", {
+      running_age: `${runningMinutes} minutes`,
     });
-    if (error) throw new Error(`fail_stale_research_runs: ${error.message}`);
+    if (error) throw new Error(`expire_stale_runs: ${error.message}`);
     return (data as number | null) ?? 0;
   }
 }

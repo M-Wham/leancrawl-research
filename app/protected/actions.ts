@@ -57,6 +57,9 @@ export async function saveQuery(
   if (!schedule.success) return { error: "Pick daily or weekly." };
 
   const supabase = await createClient();
+  const { data: claims } = await supabase.auth.getClaims();
+  if (!claims?.claims) redirect("/auth/login");
+
   const { error } = await supabase
     .from("saved_queries")
     .insert({ query: query.data, schedule: schedule.data });
@@ -74,6 +77,8 @@ export async function deleteSavedQuery(formData: FormData): Promise<void> {
   const id = z.uuid().safeParse(formData.get("id"));
   if (!id.success) return;
   const supabase = await createClient();
+  const { data: claims } = await supabase.auth.getClaims();
+  if (!claims?.claims) redirect("/auth/login");
   await supabase.from("saved_queries").delete().eq("id", id.data);
   revalidatePath("/protected");
 }
