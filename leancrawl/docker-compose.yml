@@ -1,0 +1,93 @@
+# leancrawl on the homelab, sandboxed so it cannot reach the LAN.
+#
+#   cp .env.example .env               # leancrawl + MCP secrets
+#   cp worker.env.example worker.env   # worker secrets (Supabase, Anthropic)
+#   docker compose up -d --build
+#
+# Networks:
+#   sandbox  internal: no route out at all. leancrawl lives only here, so any
+#            request that does not go through the egress proxy simply fails.
+#   edge     normal bridge with internet access, for the proxy and the MCP port.
+#
+# leancrawl's own SSRF checks have known gaps (see its SECURITY.md); this layout
+# is the mitigation. Do not add leancrawl to the edge network or publish its port.
+
+name: leancrawl
+
+services:
+  leancrawl:
+    build: ${LEANCRAWL_SRC:-../../leancrawl-public-prep}
+    image: leancrawl:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # curl scrapes go through the proxy, which does the private-address check.
+      PROXY_URL: http://egress:3128
+      # Node fetch (Brave/Tavily search backends) through the proxy too.
+      NODE_USE_ENV_PROXY: "1"
+      HTTP_PROXY: http://egress:3128
+      HTTPS_PROXY: http://egress:3128
+      NO_PROXY: searxng,localhost,127.0.0.1
+    networks: [sandbox]
+    depends_on: [egress]
+
+  # MCP over HTTP for the research worker. Only calls leancrawl, never user URLs,
+  # so it may sit on the edge network to publish its port on loopback.
+  mcp:
+    image: leancrawl:local
+    command: ["node", "dist/mcp-http.js"]
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LEANCRAWL_URL: http://leancrawl:3000
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_HTTP_PORT: "3001"
+      MCP_ALLOWED_HOSTS: localhost,127.0.0.1,mcp
+    ports:
+      - "127.0.0.1:3001:3001"
+    networks: [sandbox, edge]
+    depends_on: [leancrawl]
+    healthcheck:
+      disable: true # the image's check targets port 3000
+
+  # Research worker: claims runs from Supabase, calls the MCP server, calls
+  # Anthropic. Edge network only: it never needs to reach leancrawl directly.
+  worker:
+    build:
+      context: ..
+      dockerfile: worker/Dockerfile
+    image: leancrawl-research-worker:local
+    restart: unless-stopped
+    env_file: worker.env
+    environment:
+      LEANCRAWL_MCP_URL: http://mcp:3001/mcp
+    networks: [edge]
+    depends_on: [mcp]
+    # Let an in-flight run finish on `docker compose stop` (runs time out at 8 min).
+    stop_grace_period: 9m
+
+  egress:
+    image: ubuntu/squid:latest
+    restart: unless-stopped
+    volumes:
+      - ./squid.conf:/etc/squid/squid.conf:ro
+      - ./squid.local.d:/etc/squid/local.d:ro
+    networks: [sandbox, edge]
+
+  # Optional self-hosted search: docker compose --profile search up -d
+  # Then in .env: SEARCH_BACKEND=searxng, SEARCH_SEARXNG_URL=http://searxng:8080
+  searxng:
+    image: searxng/searxng:latest
+    profiles: [search]
+    restart: unless-stopped
+    volumes:
+      - searxng_data:/etc/searxng
+    networks: [sandbox, edge]
+
+networks:
+  sandbox:
+    internal: true
+  edge: {}
+
+volumes:
+  searxng_data:

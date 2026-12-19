@@ -1,0 +1,14 @@
+# Copy to e.g. searxng.conf in this folder (files ending .conf are loaded and
+# gitignored). Rules here run before the private-address denies, so keep them
+# narrow: one host and one port.
+#
+# Example: let leancrawl reach a SearXNG instance on the LAN.
+# acl searxng_lan dst 192.168.0.50/32
+# acl searxng_port port 8080
+# http_access allow searxng_lan searxng_port
+#
+# Also add the port to the allowed list in this case, because squid.conf denies
+# ports other than 80/443 first:
+# acl Safe_ports port 8080
+#
+# And in .env: SEARCH_SEARXNG_URL=http://192.168.0.50:8080
