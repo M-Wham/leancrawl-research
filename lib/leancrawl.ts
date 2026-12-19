@@ -1,13 +1,16 @@
 import { createMCPClient, type MCPClient } from "@ai-sdk/mcp";
 import type { ToolSet } from "ai";
+import { requireEnv } from "./env";
 import { withTimeout } from "./timeout";
 
 /** leancrawl tools the agent may use. `crawl` is left out: too costly per run. */
-export const ALLOWED_TOOLS = ["search", "scrape", "batch_scrape"] as const;
+const ALLOWED_TOOLS = ["search", "scrape", "batch_scrape"] as const;
 
 /** Connecting and listing tools are quick; a stall means the server is unwell. */
 const CONNECT_TIMEOUT_MS = 30_000;
 const CLOSE_TIMEOUT_MS = 5_000;
+/** Worst case MCP adds around a run: connect, list tools, close. */
+export const MCP_OVERHEAD_MS = 2 * CONNECT_TIMEOUT_MS + CLOSE_TIMEOUT_MS;
 
 /**
  * Opens an MCP client to leancrawl, hands the allowed tools to `fn`,
@@ -17,10 +20,8 @@ const CLOSE_TIMEOUT_MS = 5_000;
 export async function withLeancrawlTools<R>(
   fn: (tools: ToolSet) => Promise<R>,
 ): Promise<R> {
-  const url = process.env.LEANCRAWL_MCP_URL;
-  const token = process.env.LEANCRAWL_MCP_TOKEN;
-  if (!url) throw new Error("LEANCRAWL_MCP_URL is not set");
-  if (!token) throw new Error("LEANCRAWL_MCP_TOKEN is not set");
+  const url = requireEnv("LEANCRAWL_MCP_URL");
+  const token = requireEnv("LEANCRAWL_MCP_TOKEN");
 
   const connecting = createMCPClient({
     transport: {

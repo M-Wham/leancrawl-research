@@ -1,12 +1,13 @@
 "use client";
 
 import { useActionState } from "react";
-import { saveQuery, type CreateRunState } from "@/app/protected/actions";
+import { saveQuery, type ActionState } from "@/app/protected/actions";
 import { Button } from "@/components/ui/button";
+import { SCHEDULES } from "@/lib/runs";
 
 /** "Repeat this research" control shown under a finished run. */
 export function ScheduleForm({ query }: { query: string }) {
-  const [state, action, pending] = useActionState<CreateRunState, FormData>(saveQuery, {});
+  const [state, action, pending] = useActionState<ActionState, FormData>(saveQuery, {});
 
   if (state.saved) {
     return <p className="text-sm text-muted-foreground">Scheduled. New runs appear in your history.</p>;
@@ -22,8 +23,11 @@ export function ScheduleForm({ query }: { query: string }) {
         className="h-9 rounded-md border bg-transparent px-2"
         disabled={pending}
       >
-        <option value="daily">daily</option>
-        <option value="weekly">weekly</option>
+        {SCHEDULES.map((s) => (
+          <option key={s} value={s}>
+            {s}
+          </option>
+        ))}
       </select>
       <Button type="submit" size="sm" variant="outline" disabled={pending}>
         {pending ? "Saving…" : "Schedule"}

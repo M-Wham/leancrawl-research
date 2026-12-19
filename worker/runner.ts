@@ -1,6 +1,13 @@
-import type { ResearchResult } from "../lib/agent";
-import { RUN_FAILED_MESSAGE, RUN_TIMEOUT_MESSAGE } from "../lib/runs";
+import { DEFAULT_TOTAL_TIMEOUT_MS, failedResult, type ResearchResult } from "../lib/agent";
+import { MCP_OVERHEAD_MS } from "../lib/leancrawl";
+import { RUN_FAILED_MESSAGE, RUN_TIMEOUT_MESSAGE, type RunSource, type RunStatus } from "../lib/runs";
 import { TimeoutError, withTimeout } from "../lib/timeout";
+
+/**
+ * Hard limit for one run: the agent's own limit plus MCP overhead and a margin.
+ * Must stay below app_limits.stale_running_age (migration 0005).
+ */
+const RUN_WATCHDOG_MS = DEFAULT_TOTAL_TIMEOUT_MS + MCP_OVERHEAD_MS + 15_000;
 
 export interface ClaimedRun {
   id: string;
@@ -16,17 +23,18 @@ export interface RunStore {
    * longer is (for example a stale-run sweep already failed it).
    */
   finish(id: string, update: RunUpdate): Promise<boolean>;
-  /** Fails stuck runs: `running` older than `runningMinutes`, `pending` older than 30 min. */
-  expireStale(runningMinutes: number): Promise<number>;
+  /** Fails stuck `pending`/`running` runs (ages from app_limits). Returns the count. */
+  expireStale(): Promise<number>;
 }
 
-export type Researcher = (query: string) => Promise<ResearchResult>;
+/** Runs the agent. Must stop and return (with usage) when `signal` aborts. */
+export type Researcher = (query: string, signal: AbortSignal) => Promise<ResearchResult>;
 
 /** Column values written to `research_runs` when a run ends. */
 export interface RunUpdate {
-  status: "done" | "failed";
+  status: Extract<RunStatus, "done" | "failed">;
   summary: string | null;
-  sources: unknown[];
+  sources: RunSource[];
   tool_calls: number;
   input_tokens: number;
   output_tokens: number;
@@ -60,8 +68,10 @@ export function toRunUpdate(result: ResearchResult, now = new Date()): RunUpdate
 }
 
 export interface ProcessOptions {
-  /** Watchdog for the whole run, MCP connection included. Below the 10-minute sweep. */
+  /** Watchdog for the whole run, MCP connection included. */
   runTimeoutMs?: number;
+  /** After aborting, how long to wait for the run to stop and report its usage. */
+  abortGraceMs?: number;
   /** Waits between attempts to save the result. */
   finishRetryDelaysMs?: number[];
   sleep?: (ms: number) => Promise<void>;
@@ -80,7 +90,8 @@ export async function processOne(
   opts: ProcessOptions = {},
 ): Promise<boolean> {
   const {
-    runTimeoutMs = 9 * 60_000,
+    runTimeoutMs = RUN_WATCHDOG_MS,
+    abortGraceMs = 10_000,
     finishRetryDelaysMs = [1_000, 3_000, 9_000],
     sleep = defaultSleep,
   } = opts;
@@ -88,18 +99,14 @@ export async function processOne(
   const run = await store.claim();
   if (!run) return false;
 
+  // The signal really stops the agent, so a timed-out run stops spending and
+  // returns its usage. The race is a backstop for a researcher that ignores it.
+  const signal = AbortSignal.timeout(runTimeoutMs);
   let result: ResearchResult;
   try {
-    result = await withTimeout(research(run.query), runTimeoutMs, "research run");
+    result = await withTimeout(research(run.query, signal), runTimeoutMs + abortGraceMs, "research run");
   } catch (err) {
-    result = {
-      status: "failed",
-      error: err instanceof Error ? err.message : String(err),
-      timedOut: err instanceof TimeoutError,
-      toolCalls: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-    };
+    result = failedResult(err, { timedOut: signal.aborted || err instanceof TimeoutError });
   }
   if (result.status === "failed") console.error(`run ${run.id} failed: ${result.error}`);
 

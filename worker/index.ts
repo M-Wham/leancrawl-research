@@ -9,18 +9,14 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { createClient } from "@supabase/supabase-js";
 import { runResearch } from "../lib/agent";
 import { withLeancrawlTools } from "../lib/leancrawl";
+import { requireEnv } from "../lib/env";
 import { drain } from "./runner";
 import { SupabaseRunStore } from "./store";
 
-const POLL_MS = Number(process.env.WORKER_POLL_MS ?? 10_000);
-const SWEEP_MS = 60_000;
-const STALE_MINUTES = 10;
-
-function requireEnv(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is not set`);
-  return value;
-}
+/** Fallback only: Realtime insert events wake the worker straight away. */
+const POLL_MS = Number(process.env.WORKER_POLL_MS ?? 30_000);
+/** Stuck runs are also expired on each insert and by the scheduler. */
+const SWEEP_MS = 5 * 60_000;
 
 async function main() {
   // Checked up front so a misconfigured worker fails at start, not per run.
@@ -34,8 +30,8 @@ async function main() {
   );
   const store = new SupabaseRunStore(supabase);
   const model = anthropic(process.env.RESEARCH_MODEL ?? "claude-sonnet-5-5");
-  const research = (query: string) =>
-    withLeancrawlTools((tools) => runResearch({ query, model, tools }));
+  const research = (query: string, abortSignal: AbortSignal) =>
+    withLeancrawlTools((tools) => runResearch({ query, model, tools, abortSignal }));
 
   let stopping = false;
   let wake: (() => void) | undefined;
@@ -72,7 +68,7 @@ async function main() {
   while (!stopping) {
     try {
       if (Date.now() - lastSweep > SWEEP_MS) {
-        const failed = await store.expireStale(STALE_MINUTES);
+        const failed = await store.expireStale();
         if (failed) console.warn(`expired ${failed} stuck run(s)`);
         lastSweep = Date.now();
       }

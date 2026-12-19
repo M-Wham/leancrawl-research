@@ -1,5 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { cache } from "react";
 
 /**
  * Especially important if using Fluid compute: Don't put this client in a
@@ -32,3 +34,15 @@ export async function createClient() {
     },
   );
 }
+
+/**
+ * Server client for a signed-in user; redirects to login otherwise.
+ * The proxy already redirects signed-out requests: this is the safety net
+ * for server actions and data loaders. Cached: one check per request.
+ */
+export const createAuthedClient = cache(async () => {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  if (!data?.claims) redirect("/auth/login");
+  return supabase;
+});

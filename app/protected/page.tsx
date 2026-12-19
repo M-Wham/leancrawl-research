@@ -1,16 +1,14 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { deleteSavedQuery } from "@/app/protected/actions";
 import { ResearchForm } from "@/components/research-form";
 import { RunStatusBadge } from "@/components/run-status-badge";
-import { createClient } from "@/lib/supabase/server";
-import type { ResearchRun } from "@/lib/runs";
+import { createAuthedClient } from "@/lib/supabase/server";
+import type { ResearchRun, SavedQuery } from "@/lib/runs";
+import { formatDate, formatDateTime } from "@/lib/utils";
 
 async function RunHistory() {
-  const supabase = await createClient();
-  const { data: claims } = await supabase.auth.getClaims();
-  if (!claims?.claims) redirect("/auth/login");
+  const supabase = await createAuthedClient();
 
   const { data: runs, error } = await supabase
     .from("research_runs")
@@ -34,7 +32,7 @@ async function RunHistory() {
           >
             <span className="truncate">{run.query}</span>
             <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-              {new Date(run.created_at).toLocaleString("en-GB")}
+              {formatDateTime(run.created_at)}
               <RunStatusBadge status={run.status} />
             </span>
           </Link>
@@ -45,15 +43,12 @@ async function RunHistory() {
 }
 
 async function SavedQueries() {
-  const supabase = await createClient();
+  const supabase = await createAuthedClient();
   const { data: saved } = await supabase
     .from("saved_queries")
     .select("id, query, schedule, last_queued_at")
     .order("created_at")
-    .overrideTypes<
-      { id: string; query: string; schedule: string; last_queued_at: string | null }[],
-      { merge: false }
-    >();
+    .overrideTypes<SavedQuery[], { merge: false }>();
   if (!saved?.length) return null;
 
   return (
@@ -65,7 +60,7 @@ async function SavedQueries() {
             <span className="truncate">{s.query}</span>
             <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
               {s.schedule}
-              {s.last_queued_at && ` · last ${new Date(s.last_queued_at).toLocaleDateString("en-GB")}`}
+              {s.last_queued_at && ` · last ${formatDate(s.last_queued_at)}`}
               <form action={deleteSavedQuery}>
                 <input type="hidden" name="id" value={s.id} />
                 <button type="submit" className="hover:text-red-500 hover:underline">

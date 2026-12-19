@@ -4,15 +4,16 @@ import { useEffect, useState } from "react";
 import { RunStatusBadge } from "@/components/run-status-badge";
 import { ScheduleForm } from "@/components/schedule-form";
 import { createClient } from "@/lib/supabase/client";
-import { isActive, isHttpUrl, RUN_COLUMNS, type ResearchRun } from "@/lib/runs";
+import { getRun, isActive, isHttpUrl, type ResearchRun } from "@/lib/runs";
+import { formatDateTime } from "@/lib/utils";
 
-/** Backup for missed Realtime events (e.g. a websocket that drops). */
+/** Fallback while the Realtime channel is not connected. */
 const POLL_MS = 15_000;
 
 /**
  * Shows a run and, while it is queued or running, follows it over Realtime.
  * A change can land before the channel is subscribed, so the row is re-read
- * once subscribed, and polled slowly as a backup while the run is active.
+ * once subscribed. While the channel is down, the row is polled instead.
  */
 export function RunView({ initial }: { initial: ResearchRun }) {
   const [run, setRun] = useState(initial);
@@ -23,15 +24,10 @@ export function RunView({ initial }: { initial: ResearchRun }) {
     const supabase = createClient();
     let cancelled = false;
     const refetch = async () => {
-      const { data } = await supabase
-        .from("research_runs")
-        .select(RUN_COLUMNS)
-        .eq("id", run.id)
-        .maybeSingle()
-        .overrideTypes<ResearchRun, { merge: false }>();
-      if (data && !cancelled) setRun(data);
+      const latest = await getRun(supabase, run.id);
+      if (latest && !cancelled) setRun(latest);
     };
-    const poll = setInterval(refetch, POLL_MS);
+    let poll: ReturnType<typeof setInterval> | undefined = setInterval(refetch, POLL_MS);
     const channel = supabase
       .channel(`run-${run.id}`)
       .on(
@@ -40,7 +36,13 @@ export function RunView({ initial }: { initial: ResearchRun }) {
         (payload) => setRun((prev) => ({ ...prev, ...(payload.new as Partial<ResearchRun>) })),
       )
       .subscribe((status) => {
-        if (status === "SUBSCRIBED") void refetch();
+        if (status === "SUBSCRIBED") {
+          clearInterval(poll);
+          poll = undefined;
+          void refetch();
+        } else if (!poll) {
+          poll = setInterval(refetch, POLL_MS);
+        }
       });
     return () => {
       cancelled = true;
@@ -55,7 +57,7 @@ export function RunView({ initial }: { initial: ResearchRun }) {
         <div className="flex items-center gap-3">
           <RunStatusBadge status={run.status} />
           <span className="text-xs text-muted-foreground">
-            {new Date(run.created_at).toLocaleString("en-GB")}
+            {formatDateTime(run.created_at)}
           </span>
         </div>
         <h1 className="text-2xl font-bold">{run.query}</h1>

@@ -111,9 +111,39 @@ describe("processOne", () => {
     expect(finished.get("run-0")).toMatchObject({ status: "failed", error: RUN_FAILED_MESSAGE });
   });
 
+  it("aborts the run at the watchdog and keeps its usage", async () => {
+    const { store, finished } = fakeStore(["slow"]);
+    await processOne(
+      store,
+      (_q, signal) =>
+        new Promise<ResearchResult>((resolve) => {
+          signal.addEventListener("abort", () =>
+            resolve({
+              status: "failed",
+              error: "aborted",
+              timedOut: signal.aborted,
+              toolCalls: 2,
+              inputTokens: 300,
+              outputTokens: 0,
+            }),
+          );
+        }),
+      { runTimeoutMs: 20 },
+    );
+    expect(finished.get("run-0")).toMatchObject({
+      status: "failed",
+      error: RUN_TIMEOUT_MESSAGE,
+      tool_calls: 2,
+      input_tokens: 300,
+    });
+  });
+
   it("fails a run that hangs, so the queue keeps moving", async () => {
     const { store, finished } = fakeStore(["hangs"]);
-    await processOne(store, () => new Promise<ResearchResult>(() => {}), { runTimeoutMs: 20 });
+    await processOne(store, () => new Promise<ResearchResult>(() => {}), {
+      runTimeoutMs: 20,
+      abortGraceMs: 20,
+    });
     expect(finished.get("run-0")).toMatchObject({ status: "failed", error: RUN_TIMEOUT_MESSAGE });
   });
 

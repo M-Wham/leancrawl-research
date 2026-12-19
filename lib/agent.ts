@@ -8,12 +8,12 @@ import {
 import { z } from "zod";
 import { isHttpUrl } from "./runs";
 
-export const DEFAULT_MAX_TOOL_CALLS = 8;
-/** Whole run, kept under the worker's 10-minute stale-run sweep. */
+const DEFAULT_MAX_TOOL_CALLS = 8;
+/** Whole agent run. The worker's watchdog is derived from it. */
 export const DEFAULT_TOTAL_TIMEOUT_MS = 8 * 60_000;
-export const DEFAULT_TOOL_TIMEOUT_MS = 90_000;
+const TOOL_TIMEOUT_MS = 90_000;
 
-export const researchOutputSchema = z.object({
+const researchOutputSchema = z.object({
   summary: z.string().describe("A concise answer to the research query."),
   sources: z
     .array(
@@ -56,7 +56,7 @@ You have a limited tool budget: prefer a search followed by a few targeted scrap
  * Calls past the budget return an error result without touching the tool,
  * which also covers several parallel calls arriving in one step.
  */
-export function withToolBudget<T extends ToolSet>(tools: T, max: number) {
+function withToolBudget<T extends ToolSet>(tools: T, max: number) {
   let used = 0;
   const wrapped = {} as T;
   for (const [name, t] of Object.entries(tools)) {
@@ -82,8 +82,8 @@ export async function runResearch(opts: {
   model: LanguageModel;
   tools: ToolSet;
   maxToolCalls?: number;
-  totalTimeoutMs?: number;
-  toolTimeoutMs?: number;
+  /** Aborts the run (the worker's watchdog). Usage so far is still returned. */
+  abortSignal?: AbortSignal;
 }): Promise<ResearchResult> {
   const max = opts.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
   const budget = withToolBudget(opts.tools, max);
@@ -103,10 +103,8 @@ export async function runResearch(opts: {
       // Hard ceiling: one step per tool call, plus the final answer and slack.
       stopWhen: isStepCount(max + 2),
       // A slow tool returns a tool error the model can work around.
-      timeout: {
-        totalMs: opts.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS,
-        toolMs: opts.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
-      },
+      timeout: { totalMs: DEFAULT_TOTAL_TIMEOUT_MS, toolMs: TOOL_TIMEOUT_MS },
+      abortSignal: opts.abortSignal,
       onStepEnd: ({ usage }) => {
         inputTokens += usage.inputTokens ?? 0;
         outputTokens += usage.outputTokens ?? 0;
@@ -115,7 +113,8 @@ export async function runResearch(opts: {
     return {
       status: "done",
       // Sources become links in the UI: drop anything that is not http(s),
-      // e.g. a javascript: URL planted by a page the agent read.
+      // e.g. a javascript: URL planted by a page the agent read. RunView checks
+      // again at render, which also covers rows saved before this filter.
       output: {
         ...result.output,
         sources: result.output.sources.filter((s) => isHttpUrl(s.url)),
@@ -125,22 +124,32 @@ export async function runResearch(opts: {
       outputTokens,
     };
   } catch (err) {
-    return {
-      status: "failed",
-      error: err instanceof Error ? err.message : String(err),
-      timedOut: isTimeout(err),
+    return failedResult(err, {
+      timedOut: opts.abortSignal?.aborted,
       toolCalls: budget.used(),
       inputTokens,
       outputTokens,
-    };
+    });
   }
+}
+
+/** A failed result from an error, keeping whatever usage was recorded. */
+export function failedResult(
+  err: unknown,
+  extra: { timedOut?: boolean; toolCalls?: number; inputTokens?: number; outputTokens?: number } = {},
+): Extract<ResearchResult, { status: "failed" }> {
+  return {
+    status: "failed",
+    error: err instanceof Error ? err.message : String(err),
+    timedOut: extra.timedOut || isTimeout(err),
+    toolCalls: extra.toolCalls ?? 0,
+    inputTokens: extra.inputTokens ?? 0,
+    outputTokens: extra.outputTokens ?? 0,
+  };
 }
 
 export function isTimeout(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  return (
-    err.name === "TimeoutError" ||
-    err.name === "AbortError" ||
-    /time[d ]?out/i.test(err.message)
-  );
+  // AbortSignal.timeout and our withTimeout both reject with a TimeoutError.
+  return err.name === "TimeoutError";
 }

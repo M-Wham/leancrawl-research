@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isHttpUrl, safeNextPath } from "./runs";
+import { safeNextPath } from "./auth";
+import { isHttpUrl } from "./runs";
 
 describe("safeNextPath", () => {
   it.each(["/protected/runs/1", "/protected?tab=1#top", "/"])("keeps same-site path %s", (next) => {

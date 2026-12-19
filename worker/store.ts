@@ -8,8 +8,7 @@ export class SupabaseRunStore implements RunStore {
   async claim(): Promise<ClaimedRun | null> {
     const { data, error } = await this.db.rpc("claim_research_run");
     if (error) throw new Error(`claim_research_run: ${error.message}`);
-    const row = (data as ClaimedRun[] | null)?.[0];
-    return row ? { id: row.id, query: row.query } : null;
+    return (data as ClaimedRun[] | null)?.[0] ?? null;
   }
 
   async finish(id: string, update: RunUpdate): Promise<boolean> {
@@ -24,10 +23,8 @@ export class SupabaseRunStore implements RunStore {
     return (data?.length ?? 0) > 0;
   }
 
-  async expireStale(runningMinutes: number): Promise<number> {
-    const { data, error } = await this.db.rpc("expire_stale_runs", {
-      running_age: `${runningMinutes} minutes`,
-    });
+  async expireStale(): Promise<number> {
+    const { data, error } = await this.db.rpc("expire_stale_runs");
     if (error) throw new Error(`expire_stale_runs: ${error.message}`);
     return (data as number | null) ?? 0;
   }

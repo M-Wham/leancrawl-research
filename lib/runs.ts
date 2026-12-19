@@ -1,10 +1,10 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { ResearchOutput } from "./agent";
+
 export type RunStatus = "pending" | "running" | "done" | "failed";
 
-export interface RunSource {
-  url: string;
-  title: string;
-  note: string;
-}
+/** One cited page, as the agent's output schema defines it. */
+export type RunSource = ResearchOutput["sources"][number];
 
 /** A research_runs row as the signed-in user can read it. */
 export interface ResearchRun {
@@ -22,33 +22,36 @@ export interface ResearchRun {
   finished_at: string | null;
 }
 
-export const RUN_COLUMNS =
+const RUN_COLUMNS =
   "id, query, status, summary, sources, tool_calls, input_tokens, output_tokens, error, created_at, started_at, finished_at";
 
+/** Also enforced by check constraints (migrations 0003 and 0005). */
+export const QUERY_MIN_LENGTH = 3;
 export const QUERY_MAX_LENGTH = 500;
+
+export const SCHEDULES = ["daily", "weekly"] as const;
+type Schedule = (typeof SCHEDULES)[number];
+
+export interface SavedQuery {
+  id: string;
+  query: string;
+  schedule: Schedule;
+  last_queued_at: string | null;
+}
+
+/** One run by id. RLS returns null for another user's run. */
+export async function getRun(supabase: SupabaseClient, id: string): Promise<ResearchRun | null> {
+  const { data } = await supabase
+    .from("research_runs")
+    .select(RUN_COLUMNS)
+    .eq("id", id)
+    .maybeSingle()
+    .overrideTypes<ResearchRun, { merge: false }>();
+  return data;
+}
 
 export function isActive(status: RunStatus): boolean {
   return status === "pending" || status === "running";
-}
-
-const PROBE_ORIGIN = "http://same-site.invalid";
-
-/**
- * Only same-site paths, so a crafted `next` cannot redirect off the site.
- * Parsed the way a browser would: URL parsing strips tabs and newlines and
- * treats backslashes as slashes, so `/\t/evil.example` becomes `//evil.example`.
- */
-export function safeNextPath(next: string | null, fallback = "/protected"): string {
-  if (!next || !next.startsWith("/")) return fallback;
-  // Control characters and backslashes have no place in our paths.
-  if (/[\u0000-\u001f\u007f\\]/.test(next)) return fallback;
-  try {
-    const url = new URL(next, PROBE_ORIGIN);
-    if (url.origin !== PROBE_ORIGIN) return fallback;
-    return url.pathname + url.search + url.hash;
-  } catch {
-    return fallback;
-  }
 }
 
 /** True for absolute http(s) URLs. Anything else (javascript:, data:, …) must not become a link. */
@@ -61,6 +64,9 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
-/** Shown to users when a run fails. Details stay in the worker's logs. */
+/**
+ * Shown to users when a run fails. Details stay in the worker's logs.
+ * Migration 0004 (expire_stale_runs) writes the same timeout text: keep in step.
+ */
 export const RUN_FAILED_MESSAGE = "The research run failed. Please try again later.";
 export const RUN_TIMEOUT_MESSAGE = "The research took too long and was stopped. Try a narrower question.";

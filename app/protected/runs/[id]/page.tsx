@@ -1,27 +1,18 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { RunView } from "@/components/run-view";
-import { createClient } from "@/lib/supabase/server";
-import { RUN_COLUMNS, type ResearchRun } from "@/lib/runs";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { z } from "zod";
+import { createAuthedClient } from "@/lib/supabase/server";
+import { getRun } from "@/lib/runs";
 
 async function Run({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!UUID.test(id)) notFound();
+  if (!z.uuid().safeParse(id).success) notFound();
 
-  const supabase = await createClient();
-  const { data: claims } = await supabase.auth.getClaims();
-  if (!claims?.claims) redirect("/auth/login");
-
+  const supabase = await createAuthedClient();
   // RLS returns nothing for another user's run, which shows as not found.
-  const { data: run } = await supabase
-    .from("research_runs")
-    .select(RUN_COLUMNS)
-    .eq("id", id)
-    .maybeSingle()
-    .overrideTypes<ResearchRun, { merge: false }>();
+  const run = await getRun(supabase, id);
   if (!run) notFound();
 
   return <RunView initial={run} />;

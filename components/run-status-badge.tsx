@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { Badge } from "@/components/ui/badge";
 import type { RunStatus } from "@/lib/runs";
 
@@ -8,8 +9,13 @@ const LABELS: Record<RunStatus, string> = {
   failed: "Failed",
 };
 
+const VARIANTS: Record<RunStatus, ComponentProps<typeof Badge>["variant"]> = {
+  pending: "secondary",
+  running: "secondary",
+  done: "default",
+  failed: "destructive",
+};
+
 export function RunStatusBadge({ status }: { status: RunStatus }) {
-  const variant =
-    status === "failed" ? "destructive" : status === "done" ? "default" : "secondary";
-  return <Badge variant={variant}>{LABELS[status]}</Badge>;
+  return <Badge variant={VARIANTS[status]}>{LABELS[status]}</Badge>;
 }
