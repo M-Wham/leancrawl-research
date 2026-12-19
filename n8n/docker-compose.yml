@@ -1,15 +1,33 @@
-# Self-hosted n8n for the webhook trigger and scheduled re-runs.
-# Run on the homelab: docker compose up -d, then open http://<host>:5678
+# Self-hosted n8n for scheduled re-runs (see README.md in this folder).
+#
+#   cp .env.example .env   # then set N8N_ENCRYPTION_KEY
+#   docker compose up -d   # UI on http://<host>:5678, LAN only
+#
+# Create the owner account straight away: until then, anyone who can reach the
+# port can claim it.
 services:
   n8n:
     image: n8nio/n8n:latest
     restart: unless-stopped
+    env_file: .env
+    environment:
+      GENERIC_TIMEZONE: Europe/London
+      N8N_SECURE_COOKIE: "false" # plain HTTP on the LAN; set true behind HTTPS
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_HIRING_BANNER_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168" # hours
+      # Explicit heap: with a small container limit Node picks a heap too small
+      # for n8n's first-start migrations and crashes.
+      NODE_OPTIONS: --max-old-space-size=384
     ports:
       - "5678:5678"
-    environment:
-      - GENERIC_TIMEZONE=Europe/London
-      - N8N_SECURE_COOKIE=false # LAN only; set true behind HTTPS
     volumes:
       - n8n_data:/home/node/.n8n
+    mem_limit: 640m
+
 volumes:
   n8n_data:
