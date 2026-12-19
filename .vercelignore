@@ -1,0 +1,10 @@
+# Vercel only builds the Next.js app. Never upload homelab files or secrets.
+.env
+.env.*
+!.env.example
+leancrawl/
+n8n/
+worker/
+supabase/.temp/
+dist/
+docs/
