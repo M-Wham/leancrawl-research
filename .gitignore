@@ -40,3 +40,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+/dist
+
+# homelab secrets
+/leancrawl/worker.env
+
+/leancrawl/squid.local.d/*.conf
+!/leancrawl/squid.local.d/00-empty.conf
