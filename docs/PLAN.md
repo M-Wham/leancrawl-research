@@ -13,7 +13,7 @@
   MCP at `http://mcp:3001/mcp`; leancrawl reaches the web only through Squid, which
   refuses private and reserved addresses.
 - n8n (hourly) calls `queue_due_saved_queries()` to queue scheduled re-runs.
-- The run page follows the user's own row over Realtime, polling only if it disconnects.
+- The run page follows the user's own row over Realtime, with a 5 s poll while the run is active.
 
 ## Reliability
 - Each run has a tool budget (8), an agent timeout (8 min) and a worker watchdog that

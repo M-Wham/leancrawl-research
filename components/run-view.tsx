@@ -7,13 +7,14 @@ import { createClient } from "@/lib/supabase/client";
 import { getRun, isActive, isHttpUrl, type ResearchRun } from "@/lib/runs";
 import { formatDateTime } from "@/lib/utils";
 
-/** Fallback while the Realtime channel is not connected. */
-const POLL_MS = 15_000;
+/** Polled while the run is active, in case a Realtime event never arrives. */
+const POLL_MS = 5_000;
 
 /**
  * Shows a run and, while it is queued or running, follows it over Realtime.
- * A change can land before the channel is subscribed, so the row is re-read
- * once subscribed. While the channel is down, the row is polled instead.
+ * Realtime applies RLS with the user's token, so the token is passed before
+ * subscribing. The row is also re-read once subscribed and polled while
+ * active: a missed event can then delay the page by seconds, never forever.
  */
 export function RunView({ initial }: { initial: ResearchRun }) {
   const [run, setRun] = useState(initial);
@@ -23,31 +24,32 @@ export function RunView({ initial }: { initial: ResearchRun }) {
     if (!active) return;
     const supabase = createClient();
     let cancelled = false;
+    let channel: ReturnType<typeof supabase.channel> | undefined;
     const refetch = async () => {
       const latest = await getRun(supabase, run.id);
       if (latest && !cancelled) setRun(latest);
     };
-    let poll: ReturnType<typeof setInterval> | undefined = setInterval(refetch, POLL_MS);
-    const channel = supabase
-      .channel(`run-${run.id}`)
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "research_runs", filter: `id=eq.${run.id}` },
-        (payload) => setRun((prev) => ({ ...prev, ...(payload.new as Partial<ResearchRun>) })),
-      )
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          clearInterval(poll);
-          poll = undefined;
-          void refetch();
-        } else if (!poll) {
-          poll = setInterval(refetch, POLL_MS);
-        }
-      });
+    const poll = setInterval(refetch, POLL_MS);
+
+    void (async () => {
+      await supabase.realtime.setAuth();
+      if (cancelled) return;
+      channel = supabase
+        .channel(`run-${run.id}`)
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "research_runs", filter: `id=eq.${run.id}` },
+          (payload) => setRun((prev) => ({ ...prev, ...(payload.new as Partial<ResearchRun>) })),
+        )
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") void refetch();
+        });
+    })();
+
     return () => {
       cancelled = true;
       clearInterval(poll);
-      void supabase.removeChannel(channel);
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [active, run.id]);
 
