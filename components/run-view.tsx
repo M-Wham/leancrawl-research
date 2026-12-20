@@ -1,11 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Markdown, { type Components } from "react-markdown";
 import { RunStatusBadge } from "@/components/run-status-badge";
 import { ScheduleForm } from "@/components/schedule-form";
 import { createClient } from "@/lib/supabase/client";
 import { getRun, isActive, isHttpUrl, type ResearchRun } from "@/lib/runs";
 import { formatDateTime } from "@/lib/utils";
+
+/** Tailwind styles for the agent's markdown summary. Images are not rendered. */
+const MARKDOWN_COMPONENTS: Components = {
+  p: (props) => <p {...props} />,
+  ul: (props) => <ul className="flex list-disc flex-col gap-1 pl-5" {...props} />,
+  ol: (props) => <ol className="flex list-decimal flex-col gap-1 pl-5" {...props} />,
+  li: (props) => <li className="[&>ul]:mt-1" {...props} />,
+  strong: (props) => <strong className="font-semibold" {...props} />,
+  h1: (props) => <h3 className="mt-2 text-lg font-semibold" {...props} />,
+  h2: (props) => <h3 className="mt-2 text-lg font-semibold" {...props} />,
+  h3: (props) => <h3 className="mt-2 font-semibold" {...props} />,
+  code: (props) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]" {...props} />,
+  a: (props) => <a target="_blank" rel="noreferrer nofollow" className="underline" {...props} />,
+  img: () => null,
+};
 
 /** Polled while the run is active, in case a Realtime event never arrives. */
 const POLL_MS = 5_000;
@@ -79,7 +95,17 @@ export function RunView({ initial }: { initial: ResearchRun }) {
         </p>
       )}
 
-      {run.summary && <p className="whitespace-pre-wrap leading-relaxed">{run.summary}</p>}
+      {run.summary && (
+        <div className="flex flex-col gap-3 leading-relaxed">
+          {/* No raw HTML (react-markdown's default), and only http(s) links. */}
+          <Markdown
+            urlTransform={(url) => (isHttpUrl(url) ? url : "")}
+            components={MARKDOWN_COMPONENTS}
+          >
+            {run.summary}
+          </Markdown>
+        </div>
+      )}
 
       {run.sources.length > 0 && (
         <section className="flex flex-col gap-2">
